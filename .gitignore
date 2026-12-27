@@ -1,0 +1,11 @@
+﻿# Gradle / Android
+.gradle/
+build/
+local.properties
+keystore.properties
+keystore/
+*.iml
+.idea/
+captures/
+*.apk
+*.aab
