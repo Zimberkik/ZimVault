@@ -15,9 +15,17 @@ import androidx.appcompat.widget.AppCompatImageView;
  */
 public class ZoomImageView extends AppCompatImageView {
 
+    /** Тапы по картинке: один — шторка, два — тоже шторка (зум двумя пальцами). */
+    public interface TapListener {
+        void onSingleTap();
+
+        void onDoubleTap();
+    }
+
     private final Matrix matrix = new Matrix();
     private final ScaleGestureDetector scaleDetector;
     private final GestureDetector tapDetector;
+    private TapListener tapListener;
 
     private float baseScale = 1f;
     private float scale = 1f;
@@ -56,7 +64,20 @@ public class ZoomImageView extends AppCompatImageView {
 
         tapDetector = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override
+            public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (tapListener != null) {
+                    tapListener.onSingleTap();
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
             public boolean onDoubleTap(MotionEvent e) {
+                if (tapListener != null) {
+                    tapListener.onDoubleTap();
+                    return true;
+                }
                 float target = scale > baseScale * 1.5f ? baseScale : baseScale * 3f;
                 float f = target / scale;
                 scale = target;
@@ -66,6 +87,10 @@ public class ZoomImageView extends AppCompatImageView {
                 return true;
             }
         });
+    }
+
+    public void setTapListener(TapListener l) {
+        tapListener = l;
     }
 
     @Override

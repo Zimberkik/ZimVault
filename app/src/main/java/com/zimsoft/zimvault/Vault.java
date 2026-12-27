@@ -54,7 +54,22 @@ public class Vault {
     public File root() {
         File f = new File(Environment.getExternalStorageDirectory(), DIR);
         if (!f.exists()) f.mkdirs();
+        hideFromGallery(f);
         return f;
+    }
+
+    /**
+     * .nomedia в корне сейфа: иначе MediaStore индексирует шифрованные файлы
+     * как картинки/видео и любая галерея рисует вместо них битые превью.
+     */
+    private void hideFromGallery(File dir) {
+        try {
+            File nm = new File(dir, ".nomedia");
+            if (nm.exists()) return;
+            if (!nm.createNewFile()) return;
+            MediaScannerConnection.scanFile(ctx, new String[]{nm.getAbsolutePath()}, null, null);
+        } catch (Exception ignored) {
+        }
     }
 
     /** Есть ли доступ к общей памяти (Android 11+ требует «Доступ ко всем файлам»). */
@@ -72,22 +87,17 @@ public class Vault {
         List<File> out = new ArrayList<>();
         if (arr != null) {
             out.addAll(Arrays.asList(arr));
-            out.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            Names.sort(out);
         }
         return out;
     }
 
+    /**
+     * Создаёт папку с зашифрованным названием: на диске — случайный токен,
+     * настоящее имя — в .name внутри (см. {@link Names}).
+     */
     public File createFolder(String name) {
-        String base = sanitize(name);
-        if (base.isEmpty()) base = "Папка";
-        File d = new File(root(), base);
-        int i = 2;
-        while (d.exists()) {
-            d = new File(root(), base + " (" + i + ")");
-            i++;
-        }
-        d.mkdirs();
-        return d;
+        return Names.create(root(), name);
     }
 
     public static List<File> files(File dir) {
@@ -98,7 +108,7 @@ public class Vault {
                 if (f.getName().startsWith(".")) continue;
                 out.add(f);
             }
-            out.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            Names.sortFiles(out);
         }
         return out;
     }
@@ -151,8 +161,9 @@ public class Vault {
         return n.replaceAll("[\\\\/:*?\"<>|\n\r\t]", "_").trim();
     }
 
+    /** Расширение по настоящему имени: на диске у файлов только токены. */
     public static String ext(File f) {
-        String n = f.getName();
+        String n = Names.display(f);
         int i = n.lastIndexOf('.');
         return i > 0 ? n.substring(i + 1).toLowerCase(Locale.US) : "";
     }
@@ -270,18 +281,9 @@ public class Vault {
         return "Импорт";
     }
 
+    /** Готовит файл в сейфе с зашифрованным именем (см. {@link Names#uniqueFile}). */
     public static File uniqueFile(File dir, String name) {
-        File f = new File(dir, name);
-        if (!f.exists()) return f;
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String ex = dot > 0 ? name.substring(dot) : "";
-        int i = 2;
-        while (f.exists()) {
-            f = new File(dir, base + " (" + i + ")" + ex);
-            i++;
-        }
-        return f;
+        return Names.uniqueFile(dir, name);
     }
 
     /** Копирует содержимое в сейф сразу зашифрованным. */
@@ -520,7 +522,7 @@ public class Vault {
         }
 
         ContentValues cv = new ContentValues();
-        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+        cv.put(MediaStore.MediaColumns.DISPLAY_NAME, Names.display(f));
         cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
         cv.put(MediaStore.MediaColumns.RELATIVE_PATH, rel);
 
@@ -570,10 +572,14 @@ public class Vault {
         return out;
     }
 
-    /** Стираем все расшифрованные копии. */
+    /** Стираем все расшифрованные копии и превью. */
     public static void clearCache(Context c) {
+        File cache = c.getApplicationContext().getCacheDir();
         try {
-            deleteTree(new File(c.getApplicationContext().getCacheDir(), "plain"));
+            deleteTree(new File(cache, "plain"));
+        } catch (Exception ignored) { }
+        try {
+            deleteTree(new File(cache, "thumbs"));
         } catch (Exception ignored) { }
     }
 
@@ -658,7 +664,7 @@ public class Vault {
             if (raw == null) throw new IOException("Нет доступа к Download");
             ZipAes.Writer w = new ZipAes.Writer(raw, password);
             for (File dir : dirs) {
-                if (dir != null && dir.isDirectory()) zipTree(dir, dir.getName() + "/", w);
+                if (dir != null && dir.isDirectory()) zipTree(dir, Names.display(dir) + "/", w);
             }
             w.finish();
         } catch (IOException e) {
@@ -678,14 +684,14 @@ public class Vault {
         for (File k : kids) {
             if (k.getName().startsWith(".")) continue;
             if (k.isDirectory()) {
-                zipTree(k, prefix + k.getName() + "/", w);
+                zipTree(k, prefix + Names.display(k) + "/", w);
                 continue;
             }
             try (InputStream in = Crypto.decryptStream(new FileInputStream(k))) {
                 if (k.length() > BIG_FILE) {
-                    w.addExact(prefix + k.getName(), in, Crypto.plainSize(k), k.lastModified());
+                    w.addExact(prefix + Names.display(k), in, Crypto.plainSize(k), k.lastModified());
                 } else {
-                    w.add(prefix + k.getName(), in, k.length(), k.lastModified());
+                    w.add(prefix + Names.display(k), in, k.length(), k.lastModified());
                 }
             }
         }
@@ -712,8 +718,7 @@ public class Vault {
                 File dir = target;
                 if (slash > 0) {
                     for (String part : path.substring(0, slash).split("/")) {
-                        dir = new File(dir, part);
-                        if (!dir.exists()) dir.mkdirs();
+                        dir = subFolder(dir, part);
                     }
                 }
 
@@ -739,6 +744,17 @@ public class Vault {
             }
         }
         return r;
+    }
+
+    /** Подпапка с таким названием: ищем по настоящему имени, иначе создаём зашифрованную. */
+    private static File subFolder(File parent, String name) {
+        File[] kids = parent.listFiles(File::isDirectory);
+        if (kids != null) {
+            for (File k : kids) {
+                if (Names.display(k).equalsIgnoreCase(name)) return k;
+            }
+        }
+        return Names.create(parent, name);
     }
 
     /** Путь из архива в безопасном виде: без .., без пустых кусков и мусора. */

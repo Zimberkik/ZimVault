@@ -88,7 +88,7 @@ public class Archive {
         if (base.trim().isEmpty()) base = "Архив";
 
         final File dest = v.createFolder(base);
-        final Dialog busy = Ui.busy(a, "Распаковываю «" + dest.getName() + "»…");
+        final Dialog busy = Ui.busy(a, "Распаковываю «" + Names.display(dest) + "»…");
 
         io.execute(() -> {
             try {
@@ -108,7 +108,7 @@ public class Archive {
                             "Файлов: " + r.copied
                                     + "\nРазмер: " + Vault.human(r.bytes)
                                     + (r.failed > 0 ? "\nОшибок: " + r.failed : "")
-                                    + "\n\nПапка в сейфе: " + dest.getName());
+                                    + "\n\nПапка в сейфе: " + Names.display(dest));
                 });
             } catch (ArchiveReader.BadPasswordException e) {
                 ui.post(() -> {

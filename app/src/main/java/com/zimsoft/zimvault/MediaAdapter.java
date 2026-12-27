@@ -29,6 +29,7 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
 
     private static final ExecutorService io = Executors.newFixedThreadPool(2);
 
+    private final Context ctx;
     private final Vault vault;
     private final List<File> items = new ArrayList<>();
     private final Listener listener;
@@ -40,6 +41,7 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
     }
 
     public MediaAdapter(Context c, Listener listener) {
+        this.ctx = c.getApplicationContext();
         this.vault = new Vault(c);
         this.listener = listener;
     }
@@ -60,21 +62,23 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
     public void onBindViewHolder(@NonNull VH h, int position) {
         final File f = items.get(position);
         final ItemMediaBinding b = h.b;
-        b.name.setText(f.getName());
+        b.name.setText(Names.display(f));
         b.thumb.setTag(f);
 
-        if (Vault.isImage(f) || (plain && Vault.isVideo(f))) {
-            b.play.setVisibility(Vault.isVideo(f) ? View.VISIBLE : View.GONE);
+        if (Vault.isImage(f) || Vault.isVideo(f)) {
+            final boolean video = Vault.isVideo(f);
+            b.play.setVisibility(video ? View.VISIBLE : View.GONE);
             b.thumb.clearColorFilter();
             b.thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             b.thumb.setImageDrawable(null);
             Glide.with(b.thumb).clear(b.thumb);
 
-            // файлы в сейфе зашифрованы — сначала расшифровываем во временную папку
+            // файлы в сейфе зашифрованы: фото расшифровываем во временную папку,
+            // у видео берём кадр прямо из шифра (Thumbs)
             io.execute(() -> {
                 File p = null;
                 try {
-                    p = plain ? f : vault.plain(f);
+                    p = video ? Thumbs.get(ctx, f, plain) : (plain ? f : vault.plain(f));
                 } catch (Exception ignored) { }
                 final File pf = p;
                 b.thumb.post(() -> {
@@ -88,12 +92,6 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
                     }
                 });
             });
-        } else if (Vault.isVideo(f)) {
-            b.play.setVisibility(View.VISIBLE);
-            Glide.with(b.thumb).clear(b.thumb);
-            b.thumb.setScaleType(ImageView.ScaleType.CENTER);
-            b.thumb.setImageResource(R.drawable.ic_file);
-            b.thumb.setColorFilter(ContextCompat.getColor(b.thumb.getContext(), R.color.text_dim));
         } else {
             b.play.setVisibility(View.GONE);
             Glide.with(b.thumb).clear(b.thumb);

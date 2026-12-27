@@ -218,25 +218,31 @@ public class LockActivity extends BaseActivity {
 
     /** Первый запуск после обновления: файлы ещё лежат открытым текстом. */
     private void encryptIfNeeded() {
-        if (!Vault.encryptionPending(vault.root())) {
-            afterUnlock();
-            return;
-        }
-        if (!Crypto.selfTest()) {
+        final File root = vault.root();
+        final boolean pending = Vault.encryptionPending(root);
+
+        if (pending && !Crypto.selfTest()) {
             // не рискуем файлами, если шифрование не отрабатывает
             Ui.toast(this, "Шифрование недоступно — файлы не тронуты");
             afterUnlock();
             return;
         }
-        final Dialog busy = Ui.busy(this, "Шифрую файлы сейфа…");
+
+        final Dialog busy = pending ? Ui.busy(this, "Шифрую файлы сейфа…") : null;
         io.execute(() -> {
             try {
-                vault.encryptAll();
+                if (pending) vault.encryptAll();
+            } catch (Exception ignored) { }
+            try {
+                // старые папки с открытыми названиями — переименовываем в токены
+                Names.migrate(root);
             } catch (Exception ignored) { }
             ui.post(() -> {
-                try {
-                    busy.dismiss();
-                } catch (Exception ignored) { }
+                if (busy != null) {
+                    try {
+                        busy.dismiss();
+                    } catch (Exception ignored) { }
+                }
                 afterUnlock();
             });
         });

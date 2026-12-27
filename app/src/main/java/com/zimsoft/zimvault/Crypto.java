@@ -44,7 +44,7 @@ public class Crypto {
     private static final byte[] FILE_MAGIC = {'Z', 'V', '1'};
 
     private static final int ITER = 120_000;
-    private static final int CHUNK = 256 * 1024;
+    static final int CHUNK = 256 * 1024;
     private static final int TAG_BITS = 128;
 
     private static volatile SecretKey dek;
@@ -224,6 +224,47 @@ public class Crypto {
                 .setKeySize(256)
                 .build());
         return kg.generateKey();
+    }
+
+    // --------------------------------------------------------- имена папок
+
+    private static final String NAME_MAGIC = "ZVN1";
+
+    /**
+     * Настоящее название папки в зашифрованном виде: [ZVN1][iv 12][ct+tag].
+     * Ключ тот же, что у файлов (DEK), поэтому имя не прочитать без пароля сейфа.
+     */
+    public static byte[] sealName(String name) throws IOException {
+        SecretKey k = dek;
+        if (k == null) throw new IOException("Сейф заблокирован");
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, k);
+            byte[] iv = c.getIV();
+            byte[] ct = c.doFinal(name.getBytes(StandardCharsets.UTF_8));
+
+            byte[] out = new byte[4 + iv.length + ct.length];
+            System.arraycopy(NAME_MAGIC.getBytes(StandardCharsets.UTF_8), 0, out, 0, 4);
+            System.arraycopy(iv, 0, out, 4, iv.length);
+            System.arraycopy(ct, 0, out, 4 + iv.length, ct.length);
+            return out;
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
+    }
+
+    public static String openName(byte[] blob) throws IOException {
+        SecretKey k = dek;
+        if (k == null) throw new IOException("Сейф заблокирован");
+        if (blob == null || blob.length < 4 + 12 + 16) throw new IOException("Имя повреждено");
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, k, new GCMParameterSpec(TAG_BITS, Arrays.copyOfRange(blob, 4, 16)));
+            byte[] pt = c.doFinal(Arrays.copyOfRange(blob, 16, blob.length));
+            return new String(pt, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
     }
 
     // ------------------------------------------------------------- файлы
@@ -410,13 +451,27 @@ public class Crypto {
         }
     }
 
+    /** Ключ сейфа — для случайного доступа к файлу (см. EncSource). */
+    static SecretKey key() {
+        SecretKey k = dek;
+        if (k == null) throw new IllegalStateException("Сейф заблокирован");
+        return k;
+    }
+
+    /** Расшифровать один кусок файла по его номеру. */
+    static byte[] openChunk(SecretKey k, byte[] nonce, int idx, byte[] ct) throws Exception {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.DECRYPT_MODE, k, new GCMParameterSpec(TAG_BITS, nonce12(nonce, idx)));
+        return c.doFinal(ct);
+    }
+
     private static byte[] seal(SecretKey k, byte[] nonce, int idx, byte[] buf, int len) throws Exception {
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
         c.init(Cipher.ENCRYPT_MODE, k, new GCMParameterSpec(TAG_BITS, nonce12(nonce, idx)));
         return c.doFinal(buf, 0, len);
     }
 
-    private static byte[] nonce12(byte[] nonce, int idx) {
+    static byte[] nonce12(byte[] nonce, int idx) {
         byte[] n = new byte[12];
         System.arraycopy(nonce, 0, n, 0, 8);
         n[8] = (byte) (idx >>> 24);

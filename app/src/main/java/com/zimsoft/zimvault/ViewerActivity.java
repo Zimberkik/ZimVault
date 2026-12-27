@@ -101,14 +101,37 @@ public class ViewerActivity extends BaseActivity {
 
     private void updateBar() {
         if (items.isEmpty()) return;
-        b.counter.setText((pos + 1) + " / " + items.size() + "   " + items.get(pos).getName());
+        b.counter.setText((pos + 1) + " / " + items.size() + "   " + Names.display(items.get(pos)));
+    }
+
+    /** Шторка сверху: двойной тап по фото или видео прячет и показывает её. */
+    private void toggleBar() {
+        boolean visible = b.topbar.getVisibility() == View.VISIBLE && b.topbar.getAlpha() > 0.5f;
+        b.topbar.animate().cancel();
+        if (visible) {
+            b.topbar.animate()
+                    .alpha(0f)
+                    .translationY(-b.topbar.getHeight())
+                    .setDuration(180)
+                    .withEndAction(() -> b.topbar.setVisibility(View.GONE))
+                    .start();
+        } else {
+            b.topbar.setAlpha(0f);
+            b.topbar.setTranslationY(-b.topbar.getHeight());
+            b.topbar.setVisibility(View.VISIBLE);
+            b.topbar.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(180)
+                    .start();
+        }
     }
 
     private void confirmDelete() {
         if (items.isEmpty()) return;
         File f = items.get(pos);
         Ui.confirm(this, "Удалить файл?",
-                f.getName() + "\n\nФайл будет стёрт из сейфа без возможности восстановления.",
+                Names.display(f) + "\n\nФайл будет стёрт из сейфа без возможности восстановления.",
                 "Удалить", () -> {
                     if (f.delete()) {
                         items.remove(pos);
@@ -162,6 +185,7 @@ public class ViewerActivity extends BaseActivity {
             final ViewGroup fl = (ViewGroup) h.itemView;
             fl.removeAllViews();
             h.video = null;
+            h.audio = null;
 
             final File f = items.get(position);
             final Object tag = new Object();
@@ -188,7 +212,7 @@ public class ViewerActivity extends BaseActivity {
                     fl.removeAllViews();
                     if (pf == null) {
                         TextView err = new TextView(ViewerActivity.this);
-                        err.setText("Не удалось расшифровать\n" + f.getName());
+                        err.setText("Не удалось расшифровать\n" + Names.display(f));
                         err.setTextColor(Color.WHITE);
                         err.setGravity(Gravity.CENTER);
                         fl.addView(err, new ViewGroup.LayoutParams(
@@ -203,10 +227,27 @@ public class ViewerActivity extends BaseActivity {
         private void build(ViewGroup fl, File f, File plain, VH h) {
             if (Vault.isImage(f)) {
                 ZoomImageView iv = new ZoomImageView(ViewerActivity.this);
+                iv.setTapListener(new ZoomImageView.TapListener() {
+                    @Override
+                    public void onSingleTap() {
+                        toggleBar();
+                    }
+
+                    @Override
+                    public void onDoubleTap() {
+                        toggleBar();
+                    }
+                });
                 fl.addView(iv, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 Glide.with(ViewerActivity.this).load(plain).into(iv);
-            } else if (Vault.isVideo(f) || Vault.isAudio(f)) {
+            } else if (Vault.isVideo(f)) {
+                // видео с зумом двумя пальцами и двойным тапом на шторку
+                ZoomVideoView zv = new ZoomVideoView(ViewerActivity.this, plain, ViewerActivity.this::toggleBar);
+                fl.addView(zv, new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                h.video = zv;
+            } else if (Vault.isAudio(f)) {
                 VideoView vv = new VideoView(ViewerActivity.this);
                 MediaController mc = new MediaController(ViewerActivity.this);
                 mc.setAnchorView(vv);
@@ -215,7 +256,7 @@ public class ViewerActivity extends BaseActivity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 vv.setVideoPath(plain.getAbsolutePath());
                 vv.setOnPreparedListener(mp -> vv.start());
-                h.video = vv;
+                h.audio = vv;
             } else {
                 LinearLayout box = new LinearLayout(ViewerActivity.this);
                 box.setOrientation(LinearLayout.VERTICAL);
@@ -229,7 +270,7 @@ public class ViewerActivity extends BaseActivity {
                 box.addView(icon, ilp);
 
                 TextView tv = new TextView(ViewerActivity.this);
-                tv.setText(f.getName());
+                tv.setText(Names.display(f));
                 tv.setTextColor(Color.WHITE);
                 tv.setTextSize(16f);
                 tv.setGravity(Gravity.CENTER);
@@ -251,11 +292,16 @@ public class ViewerActivity extends BaseActivity {
         @Override
         public void onViewDetachedFromWindow(@NonNull VH holder) {
             super.onViewDetachedFromWindow(holder);
-            if (holder.video != null) holder.video.pause();
+            if (holder.video != null) {
+                holder.video.pause();
+                holder.video.resetZoom();
+            }
+            if (holder.audio != null) holder.audio.pause();
         }
 
         class VH extends RecyclerView.ViewHolder {
-            VideoView video;
+            ZoomVideoView video;
+            VideoView audio;
 
             VH(@NonNull View itemView) {
                 super(itemView);

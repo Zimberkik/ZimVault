@@ -52,7 +52,7 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
             return;
         }
 
-        b.toolbar.setTitle(dir.getName());
+        b.toolbar.setTitle(Names.display(dir));
         b.toolbar.setNavigationOnClickListener(v -> finish());
         b.toolbar.inflateMenu(R.menu.menu_folder);
         b.toolbar.setOnMenuItemClickListener(this::onMenu);
@@ -149,7 +149,7 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
     @Override
     public void onLongClick(File f) {
         String[] items = {"Открыть", "Вернуть на место", "Экспортировать в память телефона", "Удалить"};
-        Ui.list(this, f.getName(), items, which -> {
+        Ui.list(this, Names.display(f), items, which -> {
             if (which == 0) {
                 if (Vault.isMedia(f)) {
                     int pos = Vault.files(dir).indexOf(f);
@@ -198,7 +198,7 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
             return;
         }
         Ui.confirm(this, "Вернуть на место?",
-                f.getName() + "\n\nФайл уйдёт обратно в:\n" + orig + "\n\nИз сейфа он будет удалён.",
+                Names.display(f) + "\n\nФайл уйдёт обратно в:\n" + orig + "\n\nИз сейфа он будет удалён.",
                 "Вернуть", () -> doRestore(java.util.Collections.singletonList(f)));
     }
 
@@ -260,7 +260,7 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
 
     private void deleteOne(File f) {
         Ui.confirm(this, "Удалить файл?",
-                f.getName() + "\n\nФайл будет стёрт из сейфа без возможности восстановления.",
+                Names.display(f) + "\n\nФайл будет стёрт из сейфа без возможности восстановления.",
                 "Удалить", () -> {
                     if (!f.delete()) Ui.toast(this, "Не удалось удалить");
                     load();
@@ -298,15 +298,14 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
     // ------------------------------------------------------------- папка
 
     private void renameFolder() {
-        Ui.input(this, "Переименовать папку", "Название", dir.getName(), name -> {
-            File n = new File(dir.getParentFile(), Vault.sanitize(name));
-            if (n.exists()) {
+        Ui.input(this, "Переименовать папку", "Название", Names.display(dir), name -> {
+            if (name == null || name.trim().isEmpty()) return;
+            if (Names.existsIn(dir.getParentFile(), name, dir)) {
                 Ui.toast(this, "Папка с таким именем уже есть");
                 return;
             }
-            if (dir.renameTo(n)) {
-                dir = n;
-                b.toolbar.setTitle(dir.getName());
+            if (Names.rename(dir, name)) {
+                b.toolbar.setTitle(Names.display(dir));
             } else {
                 Ui.toast(this, "Не удалось переименовать");
             }
@@ -315,7 +314,7 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
 
     private void deleteFolder() {
         Ui.confirm(this, "Удалить папку?",
-                dir.getName() + "\n\nВсе файлы внутри будут стёрты без возможности восстановления.",
+                Names.display(dir) + "\n\nВсе файлы внутри будут стёрты без возможности восстановления.",
                 "Удалить", () -> {
                     Vault.deleteTree(dir);
                     finish();
@@ -338,7 +337,7 @@ public class FolderActivity extends BaseActivity implements MediaAdapter.Listene
     private void doTreeImport(Uri uri) {
         File dest = new File(dir, Vault.treeName(this, uri));
         if (!dest.exists()) dest.mkdirs();
-        busy = Ui.busy(this, "Импортирую папку «" + dest.getName() + "»…");
+        busy = Ui.busy(this, "Импортирую папку «" + Names.display(dest) + "»…");
         io.execute(() -> {
             Vault.Result r = vault.importTree(uri, dest);
             ui.post(() -> {

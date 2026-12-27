@@ -9,3 +9,4 @@ keystore/
 captures/
 *.apk
 *.aab
+build-log.txt

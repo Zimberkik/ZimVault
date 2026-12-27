@@ -314,7 +314,7 @@ public class InfoActivity extends BaseActivity {
                         ui.post(() -> {
                             dismissBusy();
                             Ui.result(InfoActivity.this, "Готово",
-                                    r.summary() + "\n\nПапка в сейфе: " + dest.getName());
+                                    r.summary() + "\n\nПапка в сейфе: " + Names.display(dest));
                         });
                     });
                 });

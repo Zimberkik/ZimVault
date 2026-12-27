@@ -54,7 +54,7 @@ public class FolderAdapter extends RecyclerView.Adapter<FolderAdapter.VH> {
     @Override
     public void onBindViewHolder(@NonNull VH h, int position) {
         Row row = items.get(position);
-        h.b.name.setText(row.file.getName());
+        h.b.name.setText(Names.display(row.file));
         h.b.meta.setText(row.count + " " + plural(row.count, "файл", "файла", "файлов")
                 + " · " + Vault.human(row.size));
         h.b.getRoot().setOnClickListener(v -> listener.onClick(row.file));

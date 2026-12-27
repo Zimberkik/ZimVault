@@ -60,6 +60,8 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
         b.fab.setOnClickListener(v -> newFolderDialog(null));
         b.btnImportTree.setOnClickListener(v -> pickTree(null));
         b.btnAddFiles.setOnClickListener(v -> chooseTargetThenFiles());
+        b.btnZipExport.setOnClickListener(v -> zipExport());
+        b.btnZipImport.setOnClickListener(v -> zipImport());
 
         filesLauncher = registerForActivityResult(new OpenDocs(), uris -> {
             File dest = target;
@@ -131,7 +133,7 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
             return true;
         }
         if (id == R.id.action_pin) {
-            Ui.openInternal(this, new Intent(this, LockActivity.class).putExtra("change", true));
+            changePin();
             return true;
         }
         if (id == R.id.action_bio) {
@@ -142,18 +144,44 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
             return true;
         }
         if (id == R.id.action_zip_export) {
-            Archive.export(this, vault, new ArrayList<>(vault.folders()));
+            zipExport();
             return true;
         }
         if (id == R.id.action_zip_import) {
-            zipLauncher.launch(new String[]{"*/*"});
+            zipImport();
             return true;
         }
         if (id == R.id.action_zip_view) {
-            zipViewLauncher.launch(new String[]{"*/*"});
+            zipView();
             return true;
         }
         return false;
+    }
+
+    // ------------------------------------------------- действия из меню
+
+    private void zipExport() {
+        Archive.export(this, vault, new ArrayList<>(vault.folders()));
+    }
+
+    private void zipImport() {
+        zipLauncher.launch(new String[]{"*/*"});
+    }
+
+    private void zipView() {
+        zipViewLauncher.launch(new String[]{"*/*"});
+    }
+
+    private void changePin() {
+        Ui.openInternal(this, new Intent(this, LockActivity.class).putExtra("change", true));
+    }
+
+    private void toggleBio() {
+        boolean on = !Prefs.get(this).biometric();
+        Prefs.get(this).setBiometric(on);
+        MenuItem bio = b.toolbar.getMenu().findItem(R.id.action_bio);
+        if (bio != null) bio.setChecked(on);
+        Ui.toast(this, on ? "Вход по отпечатку включён" : "Вход по отпечатку выключен");
     }
 
     // ------------------------------------------------------------- папки
@@ -176,7 +204,7 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
             return;
         }
         List<String> names = new ArrayList<>();
-        for (File f : folders) names.add(f.getName());
+        for (File f : folders) names.add(Names.display(f));
         names.add("＋ Новая папка…");
 
         Ui.list(this, "Куда добавить файлы?", names.toArray(new String[0]), which -> {
@@ -208,7 +236,7 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
     @Override
     public void onLongClick(File folder) {
         String[] items = {"Переименовать", "Экспортировать всё в память телефона", "Удалить папку"};
-        Ui.list(this, folder.getName(), items, which -> {
+        Ui.list(this, Names.display(folder), items, which -> {
             if (which == 0) rename(folder);
             else if (which == 1) exportAll(folder);
             else if (which == 2) deleteFolder(folder);
@@ -216,20 +244,20 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
     }
 
     private void rename(File folder) {
-        Ui.input(this, "Переименовать папку", "Название", folder.getName(), name -> {
-            File n = new File(folder.getParentFile(), Vault.sanitize(name));
-            if (n.exists()) {
+        Ui.input(this, "Переименовать папку", "Название", Names.display(folder), name -> {
+            if (name == null || name.trim().isEmpty()) return;
+            if (Names.existsIn(folder.getParentFile(), name, folder)) {
                 Ui.toast(this, "Папка с таким именем уже есть");
                 return;
             }
-            if (folder.renameTo(n)) refresh();
+            if (Names.rename(folder, name)) refresh();
             else Ui.toast(this, "Не удалось переименовать");
         });
     }
 
     private void deleteFolder(File folder) {
         Ui.confirm(this, "Удалить папку?",
-                folder.getName() + "\n\nВсе файлы внутри будут стёрты без возможности восстановления.",
+                Names.display(folder) + "\n\nВсе файлы внутри будут стёрты без возможности восстановления.",
                 "Удалить", () -> {
                     Vault.deleteTree(folder);
                     refresh();
@@ -237,7 +265,7 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
     }
 
     private void exportAll(File dir) {
-        busy = Ui.busy(this, "Экспортирую «" + dir.getName() + "»…");
+        busy = Ui.busy(this, "Экспортирую «" + Names.display(dir) + "»…");
         io.execute(() -> {
             int ok = 0, fail = 0;
             for (File f : Vault.files(dir)) {
@@ -269,19 +297,19 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
             ui.post(() -> {
                 dismissBusy();
                 refresh();
-                Ui.result(this, "Импорт завершён", r.summary() + "\n\nПапка: " + dest.getName());
+                Ui.result(this, "Импорт завершён", r.summary() + "\n\nПапка: " + Names.display(dest));
             });
         });
     }
 
     private void doTreeImport(Uri uri, File dest) {
-        busy = Ui.busy(this, "Импортирую папку «" + dest.getName() + "»…");
+        busy = Ui.busy(this, "Импортирую папку «" + Names.display(dest) + "»…");
         io.execute(() -> {
             Vault.Result r = vault.importTree(uri, dest);
             ui.post(() -> {
                 dismissBusy();
                 refresh();
-                Ui.result(this, "Импорт завершён", r.summary() + "\n\nПапка: " + dest.getName());
+                Ui.result(this, "Импорт завершён", r.summary() + "\n\nПапка: " + Names.display(dest));
             });
         });
     }

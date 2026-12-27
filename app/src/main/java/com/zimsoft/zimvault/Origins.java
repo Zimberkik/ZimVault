@@ -63,6 +63,68 @@ public class Origins {
         } catch (Exception ignored) { }
     }
 
+    /**
+     * Папка или файл переименовались (шифруем названия) — правим пути в .origins,
+     * чтобы файлы по-прежнему возвращались туда, откуда пришли.
+     */
+    public static synchronized void remap(File root, String oldRel, String newRel) {
+        Map<String, String> one = new LinkedHashMap<>();
+        one.put(oldRel, newRel);
+        remapAll(root, one);
+    }
+
+    /**
+     * Пачка переименований за один проход: ключи — старые пути относительно корня
+     * сейфа. Порядок важен: родительские папки идут раньше вложенных.
+     */
+    public static synchronized void remapAll(File root, Map<String, String> moves) {
+        if (root == null || moves == null || moves.isEmpty()) return;
+        File f = new File(root, FILE);
+        if (!f.isFile()) return;
+
+        Map<String, String> m = new LinkedHashMap<>();
+        try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                int i = line.indexOf('\t');
+                if (i > 0) m.put(line.substring(0, i), line.substring(i + 1));
+            }
+        } catch (Exception e) {
+            return;
+        }
+
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : m.entrySet()) {
+            out.put(moveKey(e.getKey(), moves), e.getValue());
+        }
+
+        try (Writer w = new OutputStreamWriter(
+                new FileOutputStream(f), StandardCharsets.UTF_8)) {
+            for (Map.Entry<String, String> e : out.entrySet()) {
+                w.write(e.getKey());
+                w.write('\t');
+                w.write(e.getValue());
+                w.write('\n');
+            }
+        } catch (Exception ignored) { }
+        cache = null;
+    }
+
+    /** Прогоняем путь через все переименования по порядку (файл и папки). */
+    private static String moveKey(String key, Map<String, String> moves) {
+        String cur = key;
+        for (Map.Entry<String, String> e : moves.entrySet()) {
+            if (cur.equals(e.getKey())) {
+                cur = e.getValue();
+                continue;
+            }
+            String from = e.getKey() + "/";
+            if (cur.startsWith(from)) cur = e.getValue() + "/" + cur.substring(from.length());
+        }
+        return cur;
+    }
+
     public static void put(Context c, File vaultFile, String origPath) {
         Map<String, String> m = load(c);
         m.put(key(c, vaultFile), origPath);

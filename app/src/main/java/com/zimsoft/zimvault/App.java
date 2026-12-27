@@ -32,6 +32,7 @@ public class App extends Application {
                     unlocked = false;
                     // вместе с блокировкой забываем ключ и стираем расшифрованные копии
                     Crypto.lock();
+                    Names.clearCache();
                     Vault.clearCache(App.this);
                 }
             }
