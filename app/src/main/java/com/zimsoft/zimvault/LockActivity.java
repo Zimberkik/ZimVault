@@ -47,10 +47,11 @@ public class LockActivity extends BaseActivity {
 
         vault = new Vault(this);
         prefs = Prefs.get(this);
-        // после переустановки пароль лежит в папке сейфа
-        if (Vault.hasAccess(this)) prefs.restoreFrom(vault.root());
         changeMode = getIntent().getBooleanExtra("change", false);
-        setup = changeMode || !prefs.hasPin();
+        // режим входа определяет ключ сейфа, а не сохранённый хеш пароля:
+        // ключ есть — пароль уже придуман, проверяем его расшифровкой ключа
+        boolean hasKey = Vault.hasAccess(this) && Crypto.hasKey(vault.root());
+        setup = changeMode || !hasKey;
 
         if (setup) {
             b.subtitle.setText("Придумай пароль");
@@ -148,20 +149,13 @@ public class LockActivity extends BaseActivity {
                 if (changeMode) {
                     changePass(p);
                 } else {
-                    prefs.setPin(p);
-                    prefs.mirrorTo(vault.root());
                     prefs.setBiometric(true);
                     unlockWithPin(p);
                 }
             }
         } else {
-            if (prefs.checkPin(p)) {
-                unlockWithPin(p);
-            } else {
-                b.pass.setText("");
-                b.hint.setText("Неверный пароль. Попробуй ещё раз.");
-                Ui.toast(this, "Неверный пароль");
-            }
+            // проверка пароля — это и есть попытка открыть ключ сейфа
+            unlockWithPin(p);
         }
     }
 
@@ -182,8 +176,6 @@ public class LockActivity extends BaseActivity {
                     b.hint.setText("Ключ сейфа недоступен — пароль не изменён");
                     return;
                 }
-                prefs.setPin(newPin);
-                prefs.mirrorTo(vault.root());
                 Ui.toast(this, "Пароль обновлён");
                 finish();
             });
@@ -201,7 +193,7 @@ public class LockActivity extends BaseActivity {
                 // ключ Keystore мог смениться (переустановка) — обновляем обёртку для отпечатка
                 Crypto.refreshBio(root);
             } catch (Exception e) {
-                err = "Не удалось открыть ключ сейфа. Проверь пароль.";
+                err = "Неверный пароль. Попробуй ещё раз.";
             }
             final String e2 = err;
             ui.post(() -> {
@@ -209,6 +201,7 @@ public class LockActivity extends BaseActivity {
                 if (e2 != null) {
                     b.hint.setText(e2);
                     b.pass.setText("");
+                    Ui.toast(this, "Неверный пароль");
                     return;
                 }
                 encryptIfNeeded();
@@ -250,6 +243,10 @@ public class LockActivity extends BaseActivity {
 
     private void afterUnlock() {
         App.unlocked = true;
+        // пароль проверяется расшифровкой ключа — старый открытый отпечаток .pin больше не нужен
+        try {
+            new File(vault.root(), ".pin").delete();
+        } catch (Exception ignored) { }
         if (isTaskRoot()) {
             startActivity(new Intent(this, MainActivity.class));
         }

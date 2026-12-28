@@ -47,7 +47,6 @@ public class MainActivity extends BaseActivity implements FolderAdapter.Listener
         setContentView(b.getRoot());
 
         vault = new Vault(this);
-        if (Vault.hasAccess(this)) Prefs.get(this).mirrorTo(vault.root());
         adapter = new FolderAdapter(this);
         b.list.setLayoutManager(new LinearLayoutManager(this));
         b.list.setAdapter(adapter);

@@ -41,6 +41,9 @@ public class ViewerActivity extends BaseActivity {
     private final List<File> items = new ArrayList<>();
     private int pos;
     private PagerAdapter adapter;
+    /** Страницы, которые сейчас прикреплены к листалке: только у текущей звук. */
+    private final List<PagerAdapter.VH> attached = new ArrayList<>();
+    private boolean appPaused;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
 
@@ -85,6 +88,7 @@ public class ViewerActivity extends BaseActivity {
             public void onPageSelected(int position) {
                 pos = position;
                 updateBar();
+                syncMedia();
             }
         });
 
@@ -102,6 +106,51 @@ public class ViewerActivity extends BaseActivity {
     private void updateBar() {
         if (items.isEmpty()) return;
         b.counter.setText((pos + 1) + " / " + items.size() + "   " + Names.display(items.get(pos)));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        appPaused = false;
+        syncMedia();
+    }
+
+    @Override
+    protected void onPause() {
+        appPaused = true;
+        syncMedia();
+        super.onPause();
+    }
+
+    /**
+     * Звук только у страницы, которая на экране.
+     * Без этого соседние видео продолжали играть свою дорожку поверх текущего файла.
+     */
+    private void syncMedia() {
+        for (PagerAdapter.VH h : new ArrayList<>(attached)) {
+            boolean cur = !appPaused && h.boundPos == pos;
+            if (h.video != null) h.video.setPlaying(cur);
+            if (h.audio != null) {
+                try {
+                    if (cur) h.audio.start();
+                    else h.audio.pause();
+                } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    /** Глушим и освобождаем всё медиа из ячейки — дальше её содержимое выбрасывается. */
+    private void stopMedia(PagerAdapter.VH h) {
+        if (h.video != null) {
+            h.video.release();
+            h.video = null;
+        }
+        if (h.audio != null) {
+            try {
+                h.audio.stopPlayback();
+            } catch (Exception ignored) { }
+            h.audio = null;
+        }
     }
 
     /** Шторка сверху: двойной тап по фото или видео прячет и показывает её. */
@@ -183,9 +232,10 @@ public class ViewerActivity extends BaseActivity {
         @Override
         public void onBindViewHolder(@NonNull VH h, int position) {
             final ViewGroup fl = (ViewGroup) h.itemView;
+            // важное: старый контент ячейки мог быть видео — глушим, иначе играет дальше
+            stopMedia(h);
             fl.removeAllViews();
-            h.video = null;
-            h.audio = null;
+            h.boundPos = position;
 
             final File f = items.get(position);
             final Object tag = new Object();
@@ -241,12 +291,14 @@ public class ViewerActivity extends BaseActivity {
                 fl.addView(iv, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 Glide.with(ViewerActivity.this).load(plain).into(iv);
+                syncMedia();
             } else if (Vault.isVideo(f)) {
                 // видео с зумом двумя пальцами и двойным тапом на шторку
                 ZoomVideoView zv = new ZoomVideoView(ViewerActivity.this, plain, ViewerActivity.this::toggleBar);
                 fl.addView(zv, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 h.video = zv;
+                syncMedia();
             } else if (Vault.isAudio(f)) {
                 VideoView vv = new VideoView(ViewerActivity.this);
                 MediaController mc = new MediaController(ViewerActivity.this);
@@ -255,8 +307,8 @@ public class ViewerActivity extends BaseActivity {
                 fl.addView(vv, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 vv.setVideoPath(plain.getAbsolutePath());
-                vv.setOnPreparedListener(mp -> vv.start());
                 h.audio = vv;
+                syncMedia();
             } else {
                 LinearLayout box = new LinearLayout(ViewerActivity.this);
                 box.setOrientation(LinearLayout.VERTICAL);
@@ -290,8 +342,16 @@ public class ViewerActivity extends BaseActivity {
         }
 
         @Override
+        public void onViewAttachedToWindow(@NonNull VH holder) {
+            super.onViewAttachedToWindow(holder);
+            if (!attached.contains(holder)) attached.add(holder);
+            syncMedia();
+        }
+
+        @Override
         public void onViewDetachedFromWindow(@NonNull VH holder) {
             super.onViewDetachedFromWindow(holder);
+            attached.remove(holder);
             if (holder.video != null) {
                 holder.video.pause();
                 holder.video.resetZoom();
@@ -299,9 +359,17 @@ public class ViewerActivity extends BaseActivity {
             if (holder.audio != null) holder.audio.pause();
         }
 
+        @Override
+        public void onViewRecycled(@NonNull VH holder) {
+            super.onViewRecycled(holder);
+            attached.remove(holder);
+            stopMedia(holder);
+        }
+
         class VH extends RecyclerView.ViewHolder {
             ZoomVideoView video;
             VideoView audio;
+            int boundPos = -1;
 
             VH(@NonNull View itemView) {
                 super(itemView);
