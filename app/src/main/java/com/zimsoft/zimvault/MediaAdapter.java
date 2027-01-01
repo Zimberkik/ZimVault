@@ -68,10 +68,7 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
         if (Vault.isImage(f) || Vault.isVideo(f)) {
             final boolean video = Vault.isVideo(f);
             b.play.setVisibility(video ? View.VISIBLE : View.GONE);
-            b.thumb.clearColorFilter();
-            b.thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            b.thumb.setImageDrawable(null);
-            Glide.with(b.thumb).clear(b.thumb);
+            resetThumb(b);
 
             // файлы в сейфе зашифрованы: фото расшифровываем во временную папку,
             // у видео берём кадр прямо из шифра (Thumbs)
@@ -83,21 +80,30 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
                 final File pf = p;
                 b.thumb.post(() -> {
                     if (b.thumb.getTag() != f) return;
-                    if (pf != null) {
-                        Glide.with(b.thumb).load(pf).centerCrop().into(b.thumb);
-                    } else {
-                        b.thumb.setScaleType(ImageView.ScaleType.CENTER);
-                        b.thumb.setImageResource(R.drawable.ic_file);
-                        b.thumb.setColorFilter(ContextCompat.getColor(b.thumb.getContext(), R.color.text_dim));
-                    }
+                    if (pf != null) Glide.with(b.thumb).load(pf).centerCrop().into(b.thumb);
+                    else placeholder(b, f);
+                });
+            });
+        } else if (Vault.isPdf(f)) {
+            // превью PDF — первая страница, целиком (fitCenter), как лист бумаги
+            b.play.setVisibility(View.GONE);
+            resetThumb(b);
+            final boolean plainPdf = plain;
+            io.execute(() -> {
+                File t = null;
+                try {
+                    t = Thumbs.pdf(ctx, plainPdf ? f : vault.plain(f));
+                } catch (Exception ignored) { }
+                final File tf = t;
+                b.thumb.post(() -> {
+                    if (b.thumb.getTag() != f) return;
+                    if (tf != null) Glide.with(b.thumb).load(tf).fitCenter().into(b.thumb);
+                    else placeholder(b, f);
                 });
             });
         } else {
-            b.play.setVisibility(View.GONE);
-            Glide.with(b.thumb).clear(b.thumb);
-            b.thumb.setScaleType(ImageView.ScaleType.CENTER);
-            b.thumb.setImageResource(R.drawable.ic_file);
-            b.thumb.setColorFilter(ContextCompat.getColor(b.thumb.getContext(), R.color.text_dim));
+            // документам, архивам, музыке и прочему — тематическая карточка
+            placeholder(b, f);
         }
 
         b.getRoot().setOnClickListener(v -> listener.onClick(f, h.getAdapterPosition()));
@@ -105,6 +111,23 @@ public class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.VH> {
             listener.onLongClick(f);
             return true;
         });
+    }
+
+    /** Подготовить плитку под новую картинку (сбросить старое превью и фильтры). */
+    private void resetThumb(ItemMediaBinding b) {
+        b.thumb.clearColorFilter();
+        b.thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        b.thumb.setImageDrawable(null);
+        Glide.with(b.thumb).clear(b.thumb);
+    }
+
+    /** Тематическая заглушка по расширению файла. */
+    private void placeholder(ItemMediaBinding b, File f) {
+        b.play.setVisibility(View.GONE);
+        Glide.with(b.thumb).clear(b.thumb);
+        b.thumb.clearColorFilter();
+        b.thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        b.thumb.setImageBitmap(Placeholders.get(f));
     }
 
     @Override

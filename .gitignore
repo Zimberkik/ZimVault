@@ -1,4 +1,4 @@
-﻿# Gradle / Android
+# Gradle / Android
 .gradle/
 build/
 local.properties
@@ -11,3 +11,4 @@ captures/
 *.aab
 build-log.txt
 dist/
+backups/

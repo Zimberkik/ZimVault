@@ -187,6 +187,10 @@ public class Vault {
         return mime(f).startsWith("video/");
     }
 
+    public static boolean isPdf(File f) {
+        return "pdf".equals(ext(f));
+    }
+
     public static boolean isMedia(File f) {
         return isImage(f) || isVideo(f);
     }

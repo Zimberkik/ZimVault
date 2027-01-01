@@ -9,10 +9,8 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.VideoView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
@@ -23,7 +21,9 @@ import com.zimsoft.zimvault.databinding.ActivityViewerBinding;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,6 +36,13 @@ public class ViewerActivity extends BaseActivity {
     public static final String EXTRA_PLAIN = "plain";
     private boolean plain;
 
+    /**
+     * Где остановилось видео — в рамках одной сессии приложения.
+     * Пока процесс жив, вернувшись на файл, продолжаем с того же места;
+     * после полного закрытия приложения карта пустая и всё начинается с нуля.
+     */
+    private static final Map<String, Integer> progress = new HashMap<>();
+
     private ActivityViewerBinding b;
     private Vault vault;
     private final List<File> items = new ArrayList<>();
@@ -44,8 +51,34 @@ public class ViewerActivity extends BaseActivity {
     /** Страницы, которые сейчас прикреплены к листалке: только у текущей звук. */
     private final List<PagerAdapter.VH> attached = new ArrayList<>();
     private boolean appPaused;
+    /** С какой страницы начали свайп: нужно, чтобы вернуть звук, если свайп отменили. */
+    private int dragFrom = -1;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+
+    /** Плееру: шторка по двойному тапу и память позиции в этой сессии. */
+    private final ZoomVideoView.Listener videoListener = new ZoomVideoView.Listener() {
+        @Override
+        public void onDoubleTap() {
+            toggleBar();
+        }
+
+        @Override
+        public int progressOf(File f) {
+            Integer v = progress.get(key(f));
+            return v == null ? 0 : v;
+        }
+
+        @Override
+        public void onProgress(File f, int ms) {
+            progress.put(key(f), Math.max(0, ms));
+        }
+    };
+
+    /** Ключ файла для памяти позиции: имя + размер, годится и для расшифрованных копий. */
+    private static String key(File f) {
+        return Names.display(f) + "|" + f.length();
+    }
 
     @Override
     protected void onCreate(Bundle s) {
@@ -85,9 +118,30 @@ public class ViewerActivity extends BaseActivity {
         b.pager.setCurrentItem(pos, false);
         b.pager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
             @Override
+            public void onPageScrollStateChanged(int state) {
+                if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
+                    // палец пошёл — глушим сразу, не ждём, пока страница осядет:
+                    // иначе видео успевает набежать на 1–2 секунды, которых ты не смотрел
+                    dragFrom = pos;
+                    stopAllVideo();
+                } else if (state == ViewPager2.SCROLL_STATE_IDLE) {
+                    if (dragFrom >= 0 && dragFrom == pos) {
+                        // свайп отменился, остались на том же файле — возвращаем звук
+                        syncMedia();
+                    }
+                    dragFrom = -1;
+                }
+            }
+
+            @Override
             public void onPageSelected(int position) {
+                // страница сменилась: у прежнего видео молчим и закрываем таймлайн
                 pos = position;
                 updateBar();
+                if (position >= 0 && position < items.size() && !isPlayable(items.get(position))) {
+                    // на фото или документе звука не может быть вообще — глушим всё без разбора
+                    stopAllVideo();
+                }
                 syncMedia();
             }
         });
@@ -122,20 +176,36 @@ public class ViewerActivity extends BaseActivity {
         super.onPause();
     }
 
+    @Override
+    protected void onDestroy() {
+        for (PagerAdapter.VH h : new ArrayList<>(attached)) {
+            if (h.video != null) h.video.release();
+        }
+        attached.clear();
+        io.shutdownNow();
+        super.onDestroy();
+    }
+
+    private static boolean isPlayable(File f) {
+        return Vault.isVideo(f) || Vault.isAudio(f);
+    }
+
+    /** Глушим все видео на всех прикреплённых страницах — звук не должен пережить свайп. */
+    private void stopAllVideo() {
+        for (PagerAdapter.VH h : new ArrayList<>(attached)) {
+            if (h.video != null) h.video.pause();
+        }
+    }
+
     /**
      * Звук только у страницы, которая на экране.
-     * Без этого соседние видео продолжали играть свою дорожку поверх текущего файла.
+     * Без этого соседние видео продолжали играть свою дорожку поверх текущего файла,
+     * а таймлайн висел поверх чужого фото.
      */
     private void syncMedia() {
         for (PagerAdapter.VH h : new ArrayList<>(attached)) {
             boolean cur = !appPaused && h.boundPos == pos;
             if (h.video != null) h.video.setPlaying(cur);
-            if (h.audio != null) {
-                try {
-                    if (cur) h.audio.start();
-                    else h.audio.pause();
-                } catch (Exception ignored) { }
-            }
         }
     }
 
@@ -144,12 +214,6 @@ public class ViewerActivity extends BaseActivity {
         if (h.video != null) {
             h.video.release();
             h.video = null;
-        }
-        if (h.audio != null) {
-            try {
-                h.audio.stopPlayback();
-            } catch (Exception ignored) { }
-            h.audio = null;
         }
     }
 
@@ -183,6 +247,7 @@ public class ViewerActivity extends BaseActivity {
                 Names.display(f) + "\n\nФайл будет стёрт из сейфа без возможности восстановления.",
                 "Удалить", () -> {
                     if (f.delete()) {
+                        progress.remove(key(f));
                         items.remove(pos);
                         adapter.notifyDataSetChanged();
                         if (items.isEmpty()) {
@@ -292,22 +357,13 @@ public class ViewerActivity extends BaseActivity {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 Glide.with(ViewerActivity.this).load(plain).into(iv);
                 syncMedia();
-            } else if (Vault.isVideo(f)) {
-                // видео с зумом двумя пальцами и двойным тапом на шторку
-                ZoomVideoView zv = new ZoomVideoView(ViewerActivity.this, plain, ViewerActivity.this::toggleBar);
+            } else if (Vault.isVideo(f) || Vault.isAudio(f)) {
+                // видео с зумом двумя пальцами и своим таймлайном внутри страницы;
+                // у звука картинки нет — покажется название файла
+                ZoomVideoView zv = new ZoomVideoView(ViewerActivity.this, plain, f, videoListener);
                 fl.addView(zv, new ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 h.video = zv;
-                syncMedia();
-            } else if (Vault.isAudio(f)) {
-                VideoView vv = new VideoView(ViewerActivity.this);
-                MediaController mc = new MediaController(ViewerActivity.this);
-                mc.setAnchorView(vv);
-                vv.setMediaController(mc);
-                fl.addView(vv, new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                vv.setVideoPath(plain.getAbsolutePath());
-                h.audio = vv;
                 syncMedia();
             } else {
                 LinearLayout box = new LinearLayout(ViewerActivity.this);
@@ -356,7 +412,6 @@ public class ViewerActivity extends BaseActivity {
                 holder.video.pause();
                 holder.video.resetZoom();
             }
-            if (holder.audio != null) holder.audio.pause();
         }
 
         @Override
@@ -368,7 +423,6 @@ public class ViewerActivity extends BaseActivity {
 
         class VH extends RecyclerView.ViewHolder {
             ZoomVideoView video;
-            VideoView audio;
             int boundPos = -1;
 
             VH(@NonNull View itemView) {
